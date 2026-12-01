@@ -25,3 +25,30 @@
   ],
   "id": "Sehati.app"
 }
+{
+  "background_color": "#ffffff",
+  "dir": "ltr",
+  "عرض": "مستقل"،
+  "الاسم": "صحتي"،
+  "الاتجاه": "أي"،
+  "scope": "/",
+  "short_name": "صحتي،"
+  "start_url": "/",
+  "theme_color": "#ffffff",
+  "أيقونات": [
+    {
+      "src": "https://ais-pre-gvp44ztfhczqr5wkqprumc-1024082603446.europe-west2.run.app/favicon.ico",
+      "النوع": "image/x-icon",
+      الأحجام: 1024×1024
+      "isSquare": صحيح،
+      "isPng": خطأ،
+      "isWebp": خطأ،
+      "isJpg": خطأ،
+      "العرض": 1024،
+      "is512x512": خطأ،
+      "is256x256": خطأ،
+      "is192x192": خطأ
+    }
+  ],
+  "id": "Sehati.app"
+}
