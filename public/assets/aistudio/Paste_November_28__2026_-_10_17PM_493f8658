@@ -1,0 +1,759 @@
+import 'package:flutter/material.dart';
+import '../../core/localization/app_localizations.dart';
+import '../../core/theme/app_theme.dart';
+import '../../services/sehati_api_service.dart';
+
+enum ManagedAccountKind { doctor, pharmacy }
+
+class ManagedAccountItem {
+  final int targetId;
+  final String id;
+  final String name;
+  final String subtitle;
+  final ManagedAccountKind kind;
+  final bool isManualPharmacy;
+  bool isApproved;
+  bool isPremiumActive;
+
+  ManagedAccountItem({
+    required this.targetId,
+    required this.id,
+    required this.name,
+    required this.subtitle,
+    required this.kind,
+    this.isManualPharmacy = false,
+    this.isApproved = false,
+    this.isPremiumActive = false,
+  });
+
+  factory ManagedAccountItem.fromJson(Map<String, dynamic> json) {
+    final isPh = json['kind']?.toString() == 'pharmacy' ||
+        json['role']?.toString() == 'pharmacy';
+    final tId = (json['target_id'] as num?)?.toInt() ??
+        (json['id'] as num?)?.toInt() ??
+        0;
+    return ManagedAccountItem(
+      targetId: tId,
+      id: json['id']?.toString() ?? tId.toString(),
+      name: json['name']?.toString() ?? json['full_name']?.toString() ?? '',
+      subtitle: json['subtitle']?.toString() ?? json['area']?.toString() ?? '',
+      kind: isPh ? ManagedAccountKind.pharmacy : ManagedAccountKind.doctor,
+      isManualPharmacy: json['is_manual_pharmacy'] == true ||
+          json['source_type']?.toString() == 'manual_user_added',
+      isApproved: json['is_approved'] == true ||
+          json['is_verified'] == true ||
+          json['approval_status']?.toString() == 'approved',
+      isPremiumActive:
+          json['is_premium_active'] == true || json['is_premium'] == true,
+    );
+  }
+}
+
+class ManagedAdBannerItem {
+  final String id;
+  final String title;
+  final String section;
+  final String sponsorName;
+  bool isActive;
+
+  ManagedAdBannerItem({
+    required this.id,
+    required this.title,
+    required this.section,
+    required this.sponsorName,
+    this.isActive = true,
+  });
+
+  factory ManagedAdBannerItem.fromJson(Map<String, dynamic> json, String lang) {
+    final title = lang == 'ku'
+        ? (json['title_ku'] ?? json['title_ar'] ?? json['title'] ?? '')
+        : lang == 'en'
+            ? (json['title_en'] ?? json['title_ar'] ?? json['title'] ?? '')
+            : (json['title_ar'] ?? json['title'] ?? '');
+    return ManagedAdBannerItem(
+      id: json['id']?.toString() ?? '',
+      title: title.toString(),
+      section: json['section']?.toString() ?? 'doctors_tab',
+      sponsorName: json['sponsor_name']?.toString() ?? 'صحتي',
+      isActive: json['is_active'] != false,
+    );
+  }
+}
+
+class OwnerAdminConsoleScreen extends StatefulWidget {
+  final SehatiApiService apiService;
+
+  const OwnerAdminConsoleScreen({
+    super.key,
+    required this.apiService,
+  });
+
+  @override
+  State<OwnerAdminConsoleScreen> createState() =>
+      _OwnerAdminConsoleScreenState();
+}
+
+class _OwnerAdminConsoleScreenState extends State<OwnerAdminConsoleScreen>
+    with SingleTickerProviderStateMixin {
+  static const int kPremiumPriceIqd = 25000;
+  late final TabController _tabController;
+
+  bool _isLoading = true;
+  String? _errorText;
+  int? _serverPremiumCount;
+  int? _serverRevenueIqd;
+
+  List<ManagedAccountItem> _accounts = [
+    ManagedAccountItem(
+      targetId: 1,
+      id: 'acc_1',
+      name: 'د. سارة الربيعي',
+      subtitle: 'طب الأطفال • المنصور',
+      kind: ManagedAccountKind.doctor,
+      isApproved: true,
+      isPremiumActive: true,
+    ),
+    ManagedAccountItem(
+      targetId: 2,
+      id: 'acc_2',
+      name: 'د. كرار الشمري',
+      subtitle: 'جراحة العظام • الكرادة',
+      kind: ManagedAccountKind.doctor,
+      isApproved: false,
+      isPremiumActive: false,
+    ),
+    ManagedAccountItem(
+      targetId: 3,
+      id: 'acc_3',
+      name: 'صيدلية الحياة المركزية',
+      subtitle: 'بعقوبة • 24 ساعة',
+      kind: ManagedAccountKind.pharmacy,
+      isApproved: true,
+      isPremiumActive: true,
+    ),
+  ];
+
+  List<ManagedAdBannerItem> _banners = [
+    ManagedAdBannerItem(
+      id: 'ad_1',
+      title: 'استشارات طب الأطفال واللقاحات • عيادة الربيعي',
+      section: 'doctors_tab',
+      sponsorName: 'د. سارة الربيعي',
+      isActive: true,
+    ),
+    ManagedAdBannerItem(
+      id: 'ad_2',
+      title: 'خصم حتى 20% على الفيتامينات ومستلزمات العناية',
+      section: 'pharmacies_tab',
+      sponsorName: 'صيدلية الحياة المركزية',
+      isActive: true,
+    ),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: 2, vsync: this);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _fetchOverview());
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  String get _langCode => AppLocalizations.of(context).locale.languageCode;
+
+  String _text(String key) {
+    final lang = _langCode;
+    const map = {
+      'ar': {
+        'title': 'أداة تحكم المالك • صحتي',
+        'tab_accounts': 'الحسابات والبريميوم',
+        'tab_ads': 'المساحات الإعلانية',
+        'premium_subs': 'اشتراكات بريميوم',
+        'pending_approvals': 'بانتظار الاعتماد',
+        'est_revenue': 'إيراد بريميوم (25,000 د.ع)',
+        'iqd': 'د.ع',
+        'doctor_tag': 'طبيب',
+        'pharmacy_tag': 'صيدلية',
+        'manual_tag': 'موقع يدوي',
+        'approve': 'اعتماد',
+        'approved': 'معتمد',
+        'premium_toggle': 'بريميوم 25k',
+        'add_banner': 'إضافة إعلان للربع العلوي',
+        'banner_title': 'نص الإعلان أو العرض',
+        'sponsor_name': 'اسم الطبيب أو الصيدلية المعلنة',
+        'banner_image': 'رابط صورة الإعلان (اختياري)',
+        'section_doctors': 'قسم الأطباء',
+        'section_pharmacies': 'قسم الصيدليات',
+        'save_banner': 'نشر الإعلان',
+        'retry': 'إعادة المحاولة',
+        'action_failed': 'تعذر تحديث الحالة على الخادم.',
+      },
+      'ku': {
+        'title': 'کۆنتڕۆڵی خاوەن پلاتفۆرم • سەحەتی',
+        'tab_accounts': 'هەژمار و پریمیم',
+        'tab_ads': 'شوێنەکانی ڕیکلام',
+        'premium_subs': 'بەشداری پریمیم',
+        'pending_approvals': 'چاوەڕوانی پەسەندکردن',
+        'est_revenue': 'داهاتی پریمیم (25,000 د.ع)',
+        'iqd': 'د.ع',
+        'doctor_tag': 'پزیشک',
+        'pharmacy_tag': 'دەرمانخانە',
+        'manual_tag': 'شوێنی دەستی',
+        'approve': 'پەسەندکردن',
+        'approved': 'پەسەندکراو',
+        'premium_toggle': 'پریمیم 25k',
+        'add_banner': 'زیادکردنی ڕیکلام بۆ بەشی سەرەوە',
+        'banner_title': 'دەقی ڕیکلام یان ئۆفەر',
+        'sponsor_name': 'ناوی پزیشک یان دەرمانخانە',
+        'banner_image': 'لینکی وێنەی ڕیکلام (ئارەزوومەندانە)',
+        'section_doctors': 'بەشی پزیشکان',
+        'section_pharmacies': 'بەشی دەرمانخانەکان',
+        'save_banner': 'بڵاوکردنەوەی ڕیکلام',
+        'retry': 'هەوڵدانەوە',
+        'action_failed': 'نوێکردنەوەی دۆخ لە سێرڤەر سەرکەوتوو نەبوو.',
+      },
+      'en': {
+        'title': 'Owner Admin Console • Sehati',
+        'tab_accounts': 'Accounts & Premium',
+        'tab_ads': 'Top Ad Banners',
+        'premium_subs': 'Premium Plans',
+        'pending_approvals': 'Pending Approval',
+        'est_revenue': 'Premium Total (25,000 IQD)',
+        'iqd': 'IQD',
+        'doctor_tag': 'Doctor',
+        'pharmacy_tag': 'Pharmacy',
+        'manual_tag': 'Manual Pin',
+        'approve': 'Approve',
+        'approved': 'Approved',
+        'premium_toggle': 'Premium 25k',
+        'add_banner': 'Add Top-Quarter Ad Banner',
+        'banner_title': 'Ad Headline or Offer',
+        'sponsor_name': 'Doctor or Pharmacy Name',
+        'banner_image': 'Banner Image URL (Optional)',
+        'section_doctors': 'Doctors Tab',
+        'section_pharmacies': 'Pharmacies Tab',
+        'save_banner': 'Publish Banner',
+        'retry': 'Retry',
+        'action_failed': 'Failed to update status on server.',
+      },
+    };
+    return map[lang]?[key] ?? map['ar']![key] ?? key;
+  }
+
+  String _formatNumber(int value) {
+    final s = value.toString();
+    final buf = StringBuffer();
+    for (int i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) buf.write(',');
+      buf.write(s[i]);
+    }
+    return buf.toString();
+  }
+
+  Future<void> _fetchOverview() async {
+    setState(() {
+      _isLoading = true;
+      _errorText = null;
+    });
+    try {
+      final data = await widget.apiService.getAdminOverview(lang: _langCode);
+      final rawAccounts = data['accounts'];
+      final rawBanners = data['banners'];
+
+      final parsedAccounts = rawAccounts is List<dynamic>
+          ? rawAccounts
+              .whereType>()
+              .map(ManagedAccountItem.fromJson)
+              .where((a) => a.name.isNotEmpty)
+              .toList()
+          : <ManagedAccountItem>[];
+
+      final parsedBanners = rawBanners is List<dynamic>
+          ? rawBanners
+              .whereType>()
+              .map((b) => ManagedAdBannerItem.fromJson(b, _langCode))
+              .where((b) => b.title.isNotEmpty)
+              .toList()
+          : <ManagedAdBannerItem>[];
+
+      if (!mounted) return;
+      setState(() {
+        if (parsedAccounts.isNotEmpty) _accounts = parsedAccounts;
+        if (parsedBanners.isNotEmpty) _banners = parsedBanners;
+        _serverPremiumCount = (data['premium_subscriptions_count'] as num?)?.toInt();
+        _serverRevenueIqd = (data['premium_revenue_iqd'] as num?)?.toInt();
+        _isLoading = false;
+      });
+    } on SehatiApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorText = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _approveAccount(ManagedAccountItem acc) async {
+    try {
+      await widget.apiService.setAccountApproval(
+        lang: _langCode,
+        accountId: acc.id,
+        isApproved: true,
+        isActive: true,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_text('action_failed'))),
+      );
+    }
+    if (!mounted) return;
+    setState(() => acc.isApproved = true);
+  }
+
+  Future<void> _toggleAccountPremium(ManagedAccountItem acc, bool newVal) async {
+    final subType =
+        acc.kind == ManagedAccountKind.pharmacy ? 'pharmacy' : 'doctor';
+    try {
+      await widget.apiService.setAdminPremiumSubscription(
+        lang: _langCode,
+        subscriberType: subType,
+        targetId: acc.targetId,
+        isPremium: newVal,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(_text('action_failed'))),
+      );
+    }
+    if (!mounted) return;
+    setState(() {
+      acc.isPremiumActive = newVal;
+      _serverPremiumCount = null;
+      _serverRevenueIqd = null;
+    });
+  }
+
+  void _openAddBannerDialog() {
+    final titleCtrl = TextEditingController();
+    final sponsorCtrl = TextEditingController();
+    final imageCtrl = TextEditingController(
+      text: 'https://cdn.sehati-app.example.com/banners/default-green.png',
+    );
+    String selectedSection = 'doctors_tab';
+    bool saving = false;
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          backgroundColor: AppTheme.pureWhite,
+          title: Text(
+            _text('add_banner'),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: selectedSection,
+                  items: [
+                    DropdownMenuItem(
+                      value: 'doctors_tab',
+                      child: Text(_text('section_doctors')),
+                    ),
+                    DropdownMenuItem(
+                      value: 'pharmacies_tab',
+                      child: Text(_text('section_pharmacies')),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => selectedSection = v);
+                  },
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: sponsorCtrl,
+                  decoration: InputDecoration(labelText: _text('sponsor_name')),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: titleCtrl,
+                  maxLines: 2,
+                  decoration: InputDecoration(labelText: _text('banner_title')),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: imageCtrl,
+                  decoration: InputDecoration(labelText: _text('banner_image')),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('إلغاء / Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final title = titleCtrl.text.trim();
+                      if (title.isEmpty) return;
+                      final sponsor = sponsorCtrl.text.trim().isEmpty
+                          ? 'صحتي'
+                          : sponsorCtrl.text.trim();
+                      final imgUrl = imageCtrl.text.trim().isEmpty
+                          ? 'https://cdn.sehati-app.example.com/banners/default-green.png'
+                          : imageCtrl.text.trim();
+
+                      setDialogState(() => saving = true);
+                      String createdId =
+                          'ad_${DateTime.now().millisecondsSinceEpoch}';
+                      try {
+                        final res = await widget.apiService.createAdBanner(
+                          lang: _langCode,
+                          section: selectedSection,
+                          titleAr: title,
+                          imageUrlAr: imgUrl,
+                        );
+                        if (res['id'] != null) createdId = res['id'].toString();
+                      } catch (_) {}
+
+                      if (!ctx.mounted) return;
+                      setState(() {
+                        _banners.insert(
+                          0,
+                          ManagedAdBannerItem(
+                            id: createdId,
+                            title: title,
+                            section: selectedSection,
+                            sponsorName: sponsor,
+                            isActive: true,
+                          ),
+                        );
+                      });
+                      Navigator.of(ctx).pop();
+                    },
+              child: Text(_text('save_banner')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatCard(String label, String value) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppTheme.softGreenBg,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: AppTheme.primaryGreen, fontSize: 11),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              value,
+              style: const TextStyle(
+                color: AppTheme.primaryGreen,
+                fontWeight: FontWeight.bold,
+                fontSize: 15,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAccountsTab() {
+    final localPremiumCount =
+        _accounts.where((a) => a.isPremiumActive).length;
+    final premiumCount = _serverPremiumCount ?? localPremiumCount;
+    final pendingCount = _accounts.where((a) => !a.isApproved).length;
+    final totalRevenue =
+        _serverRevenueIqd ?? (premiumCount * kPremiumPriceIqd);
+
+    return Column(
+      children: [
+        Container(
+          color: AppTheme.pureWhite,
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  _buildStatCard(_text('premium_subs'), '$premiumCount'),
+                  const SizedBox(width: 8),
+                  _buildStatCard(_text('pending_approvals'), '$pendingCount'),
+                  const SizedBox(width: 8),
+                  _buildStatCard(
+                    _text('est_revenue'),
+                    '${_formatNumber(totalRevenue)} ${_text('iqd')}',
+                  ),
+                ],
+              ),
+              if (_errorText != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        _errorText!,
+                        style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                      ),
+                      TextButton(
+                        onPressed: _fetchOverview,
+                        child: Text(_text('retry')),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _isLoading
+              ? const Center(
+                  child: CircularProgressIndicator(color: AppTheme.primaryGreen),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: _accounts.length,
+                  itemBuilder: (context, index) {
+                    final acc = _accounts[index];
+                    final isDoc = acc.kind == ManagedAccountKind.doctor;
+
+                    return Card(
+                      color: AppTheme.pureWhite,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                CircleAvatar(
+                                  backgroundColor: AppTheme.softGreenBg,
+                                  child: Icon(
+                                    isDoc
+                                        ? Icons.medical_services
+                                        : Icons.local_pharmacy,
+                                    color: AppTheme.primaryGreen,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        acc.name,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 15,
+                                        ),
+                                      ),
+                                      Text(
+                                        acc.subtitle,
+                                        style: const TextStyle(
+                                          color: AppTheme.textMuted,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Chip(
+                                  visualDensity: VisualDensity.compact,
+                                  backgroundColor: AppTheme.softGreenBg,
+                                  label: Text(
+                                    acc.isManualPharmacy
+                                        ? _text('manual_tag')
+                                        : (isDoc
+                                            ? _text('doctor_tag')
+                                            : _text('pharmacy_tag')),
+                                    style: const TextStyle(
+                                      color: AppTheme.primaryGreen,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const Divider(height: 20),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                acc.isApproved
+                                    ? Text(
+                                        '✓ ${_text('approved')}',
+                                        style: const TextStyle(
+                                          color: AppTheme.primaryGreen,
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                        ),
+                                      )
+                                    : ElevatedButton(
+                                        style: ElevatedButton.styleFrom(
+                                          minimumSize: const Size(0, 36),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 14,
+                                          ),
+                                        ),
+                                        onPressed: () => _approveAccount(acc),
+                                        child: Text(_text('approve')),
+                                      ),
+                                Row(
+                                  children: [
+                                    Text(
+                                      _text('premium_toggle'),
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    Switch(
+                                      value: acc.isPremiumActive,
+                                      activeTrackColor: AppTheme.accentGreen,
+                                      onChanged: (val) =>
+                                          _toggleAccountPremium(acc, val),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildAdsTab() {
+    return Scaffold(
+      backgroundColor: AppTheme.surfaceWhite,
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: AppTheme.primaryGreen,
+        foregroundColor: AppTheme.pureWhite,
+        onPressed: _openAddBannerDialog,
+        icon: const Icon(Icons.add_photo_alternate),
+        label: Text(_text('add_banner')),
+      ),
+      body: ListView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 84),
+        itemCount: _banners.length,
+        itemBuilder: (context, index) {
+          final ad = _banners[index];
+          final sectionLabel =
+              ad.section == 'pharmacies_tab' || ad.section == 'pharmacies'
+                  ? _text('section_pharmacies')
+                  : _text('section_doctors');
+
+          return Card(
+            color: AppTheme.pureWhite,
+            margin: const EdgeInsets.only(bottom: 12),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        backgroundColor: AppTheme.softGreenBg,
+                        label: Text(
+                          sectionLabel,
+                          style: const TextStyle(
+                            color: AppTheme.primaryGreen,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                      Switch(
+                        value: ad.isActive,
+                        activeTrackColor: AppTheme.accentGreen,
+                        onChanged: (v) => setState(() => ad.isActive = v),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    ad.title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 15,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    ad.sponsorName,
+                    style: const TextStyle(
+                      color: AppTheme.textMuted,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppTheme.surfaceWhite,
+      appBar: AppBar(
+        title: Text(_text('title')),
+        backgroundColor: AppTheme.pureWhite,
+        bottom: TabBar(
+          controller: _tabController,
+          labelColor: AppTheme.primaryGreen,
+          unselectedLabelColor: AppTheme.textMuted,
+          indicatorColor: AppTheme.primaryGreen,
+          tabs: [
+            Tab(text: _text('tab_accounts')),
+            Tab(text: _text('tab_ads')),
+          ],
+        ),
+      ),
+      body: TabBarView(
+        controller: _tabController,
+        children: [
+          _buildAccountsTab(),
+          _buildAdsTab(),
+        ],
+      ),
+    );
+  }
+}

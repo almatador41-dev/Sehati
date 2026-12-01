@@ -1,0 +1,993 @@
+import 'package:flutter/material.dart';
+import '../core/localization/app_localizations.dart';
+import '../core/theme/app_theme.dart';
+import '../services/sehati_api_service.dart';
+import '../services/sehati_device_services.dart';
+import 'admin/owner_admin_console_screen.dart';
+import 'doctors/doctor_assistant_console_screen.dart';
+import 'doctors/doctor_booking_screen.dart';
+import 'pharmacies/pharmacies_screen.dart';
+import 'wallet/encrypted_cards_and_premium_screen.dart';
+
+class DoctorEntry {
+  final int numericId;
+  final String id;
+  final String name;
+  final String specialty;
+  final String area;
+  final String clinic;
+  final double distanceKm;
+  final int feeIqd;
+  final bool isPremium;
+  final String bio;
+
+  const DoctorEntry({
+    required this.numericId,
+    required this.id,
+    required this.name,
+    required this.specialty,
+    required this.area,
+    required this.clinic,
+    required this.distanceKm,
+    required this.feeIqd,
+    required this.isPremium,
+    required this.bio,
+  });
+
+  factory DoctorEntry.fromJson(Map<String, dynamic> json) {
+    final rawId = (json['id'] as num?)?.toInt() ?? 0;
+    return DoctorEntry(
+      numericId: rawId,
+      id: rawId > 0 ? rawId.toString() : (json['id']?.toString() ?? '0'),
+      name: json['name']?.toString() ?? json['full_name']?.toString() ?? '',
+      specialty: json['specialty']?.toString() ?? '',
+      area: json['district_area']?.toString() ?? json['area']?.toString() ?? '',
+      clinic: json['clinic_name']?.toString() ?? '',
+      distanceKm: (json['distance_km'] as num?)?.toDouble() ?? 2.0,
+      feeIqd: (json['consultation_fee_iqd'] as num?)?.toInt() ?? 20000,
+      isPremium: json['active_premium'] == true || json['is_premium'] == true,
+      bio: json['bio']?.toString() ?? '',
+    );
+  }
+}
+
+class MainShellScreen extends StatefulWidget {
+  final SehatiApiService apiService;
+  final ValueChanged<Locale>? onChangeLocale;
+  final Future<void> Function()? onLogout;
+
+  const MainShellScreen({
+    super.key,
+    required this.apiService,
+    this.onChangeLocale,
+    this.onLogout,
+  });
+
+  @override
+  State<MainShellScreen> createState() => _MainShellScreenState();
+}
+
+class _MainShellScreenState extends State<MainShellScreen> {
+  double _currentLat = 33.7600;
+  double _currentLng = 44.6300;
+
+  int _navIndex = 0;
+  double _radiusKm = 15.0;
+  bool _prioritizePremium = true;
+  bool _loadingDoctors = true;
+  bool _loadingRecords = false;
+
+  final TextEditingController _doctorSearchCtrl = TextEditingController();
+  final TextEditingController _recordTitleCtrl = TextEditingController();
+  final TextEditingController _recordDetailsCtrl = TextEditingController();
+
+  List<DoctorEntry> _doctors = [
+    const DoctorEntry(
+      numericId: 1,
+      id: '1',
+      name: 'د. سارة الربيعي',
+      specialty: 'طب الأطفال',
+      area: 'الحسينية',
+      clinic: 'عيادة براعم الصحة',
+      distanceKm: 1.6,
+      feeIqd: 20000,
+      isPremium: true,
+      bio: 'متابعة نمو الأطفال واللقاحات والاستشارات العاجلة.',
+    ),
+    const DoctorEntry(
+      numericId: 2,
+      id: '2',
+      name: 'د. حيدر العامري',
+      specialty: 'الباطنية والقلب',
+      area: 'بعقوبة',
+      clinic: 'مجمع الشفاء التخصصي',
+      distanceKm: 4.2,
+      feeIqd: 25000,
+      isPremium: false,
+      bio: 'تشخيص ومتابعة ضغط الدم والسكري وأمراض القلب.',
+    ),
+  ];
+
+  List> _medicalRecords = [
+    {
+      'id': 1,
+      'title': 'روشتة التهاب الجيوب الأنفية (2026-11-20)',
+      'details': 'بخاخ أنفي + مسكن عند اللزوم لمدة 5 أيام',
+      'record_type': 'prescription',
+    },
+  ];
+
+  final List> _reminders = [
+    {
+      'id': 10,
+      'medicine_name': 'أموكسيسيلين 500 ملغ',
+      'dosage_note': 'كبسولة كل 12 ساعة (08:00 - 20:00)',
+      'times': ['08:00', '20:00'],
+      'enabled': true,
+    },
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await SehatiNotificationService.init();
+      final loc = await SehatiLocationService.getCurrentOrFallbackLocation(
+        fallbackLat: _currentLat,
+        fallbackLng: _currentLng,
+      );
+      if (mounted) {
+        setState(() {
+          _currentLat = loc.latitude;
+          _currentLng = loc.longitude;
+        });
+      }
+      await _fetchDoctors();
+      await _fetchMedicalRecords();
+    });
+  }
+
+  @override
+  void dispose() {
+    _doctorSearchCtrl.dispose();
+    _recordTitleCtrl.dispose();
+    _recordDetailsCtrl.dispose();
+    super.dispose();
+  }
+
+  String get _langCode => AppLocalizations.of(context).locale.languageCode;
+
+  String _text(String key) {
+    final lang = _langCode;
+    const map = {
+      'ar': {
+        'app_name': 'صحتي',
+        'tab_doctors': 'الأطباء',
+        'tab_pharmacies': 'الصيدليات',
+        'tab_records': 'السجل والمنبه',
+        'tab_account': 'الحساب والإدارة',
+        'ad_doctors': 'مساحة إعلانية للأطباء • عيادات ومراكز طبية قريبة',
+        'search_doc': 'ابحث عن طبيب أو تخصص أو عيادة...',
+        'radius_label': 'النطاق الجغرافي',
+        'km': 'كم',
+        'premium_first': 'أولوية اشتراك البريميوم (25,000 د.ع/شهر)',
+        'book_btn': 'حجز موعد',
+        'iqd': 'د.ع',
+        'records_title': 'السجل الطبي والروشيتات',
+        'add_record': 'إضافة سجل صحي',
+        'record_title_hint': 'عنوان الفحص أو الملاحظة',
+        'record_details_hint': 'التفاصيل أو القراءات',
+        'save_btn': 'حفظ',
+        'reminders_title': 'منبهات العلاج اليومية',
+        'add_reminder': 'إضافة منبه دواء',
+        'med_name_hint': 'اسم العلاج والجرعة',
+        'med_time_hint': 'أوقات الجرعات (مثال: 08:00, 20:00)',
+        'cards_premium_tile': 'بطاقات الماستر المشفرة واشتراك البريميوم (25,000 د.ع)',
+        'clinic_console_tile': 'لوحة الطبيب ومساعده (تثبيت المواعيد والروشيتات)',
+        'owner_console_tile': 'أداة تحكم المالك (الحسابات، البريميوم، والإعلانات)',
+        'lang_label': 'اللغة',
+        'logout_tile': 'تسجيل الخروج',
+        'logout_confirm_title': 'تأكيد تسجيل الخروج',
+        'logout_confirm_msg': 'هل تريد تسجيل الخروج من حسابك الحالي؟',
+        'cancel_btn': 'إلغاء',
+        'confirm_logout_btn': 'تأكيد الخروج',
+      },
+      'ku': {
+        'app_name': 'سەحەتی',
+        'tab_doctors': 'پزیشکان',
+        'tab_pharmacies': 'دەرمانخانەکان',
+        'tab_records': 'تۆمار و بیرخەرەوە',
+        'tab_account': 'هەژمار و بەڕێوەبردن',
+        'ad_doctors': 'شوێنی ڕیکلام بۆ پزیشکان • نۆرینگە و سەنتەرە نزیکەکان',
+        'search_doc': 'گەڕان بەدوای پزیشک، پسپۆڕی یان نۆرینگە...',
+        'radius_label': 'سنووری جوگرافی',
+        'km': 'کم',
+        'premium_first': 'پێشینەی بەشداری پریمیم (25,000 د.ع/مانگ)',
+        'book_btn': 'تۆمارکردنی کات',
+        'iqd': 'د.ع',
+        'records_title': 'تۆماری پزیشکی و ڕەچەتەکان',
+        'add_record': 'زیادکردنی تۆمار',
+        'record_title_hint': 'ناونیشانی پشکنین یان تێبینی',
+        'record_details_hint': 'وردەکاری یان ئەنجامەکان',
+        'save_btn': 'پاشەکەوتکردن',
+        'reminders_title': 'بیرخەرەوەی ڕۆژانەی دەرمان',
+        'add_reminder': 'زیادکردنی بیرخەرەوەی دەرمان',
+        'med_name_hint': 'ناوی دەرمان و بڕەکەی',
+        'med_time_hint': 'کاتەکانی خواردن (نموونە: 08:00, 20:00)',
+        'cards_premium_tile': 'کارتە ماستەرکارتە کۆدکراوەکان و پریمیم (25,000 د.ع)',
+        'clinic_console_tile': 'کۆنتڕۆڵی پزیشک و یاریدەدەر (جێگیرکردنی کات و ڕەچەتە)',
+        'owner_console_tile': 'کۆنتڕۆڵی خاوەن پلاتفۆرم (هەژمار، پریمیم و ڕیکلام)',
+        'lang_label': 'زمان',
+        'logout_tile': 'چوونەدەرەوە',
+        'logout_confirm_title': 'دڵنیاکردنەوەی چوونەدەرەوە',
+        'logout_confirm_msg': 'دەتەوێت لە هەژمارەکەت بچیتە دەرەوە؟',
+        'cancel_btn': 'هەڵوەشاندنەوە',
+        'confirm_logout_btn': 'چوونەدەرەوە',
+      },
+      'en': {
+        'app_name': 'Sehati',
+        'tab_doctors': 'Doctors',
+        'tab_pharmacies': 'Pharmacies',
+        'tab_records': 'Records & Alarms',
+        'tab_account': 'Account & Admin',
+        'ad_doctors': 'Doctors Ad Space • Nearby Clinics & Specialists',
+        'search_doc': 'Search doctor, specialty, or clinic...',
+        'radius_label': 'Search Radius',
+        'km': 'km',
+        'premium_first': 'Premium Priority (25,000 IQD/mo)',
+        'book_btn': 'Book Visit',
+        'iqd': 'IQD',
+        'records_title': 'Medical Records & Prescriptions',
+        'add_record': 'Add Health Note',
+        'record_title_hint': 'Checkup or note title',
+        'record_details_hint': 'Details or readings',
+        'save_btn': 'Save',
+        'reminders_title': 'Daily Medication Reminders',
+        'add_reminder': 'Add Medication Alarm',
+        'med_name_hint': 'Medicine name & dosage',
+        'med_time_hint': 'Times (e.g. 08:00, 20:00)',
+        'cards_premium_tile': 'Encrypted Mastercards & Premium Plan (25,000 IQD)',
+        'clinic_console_tile': 'Doctor & Assistant Console (Times & Prescriptions)',
+        'owner_console_tile': 'Owner Admin Console (Accounts, Premium & Ads)',
+        'lang_label': 'Language',
+        'logout_tile': 'Sign Out',
+        'logout_confirm_title': 'Confirm Sign Out',
+        'logout_confirm_msg': 'Are you sure you want to sign out of your account?',
+        'cancel_btn': 'Cancel',
+        'confirm_logout_btn': 'Sign Out',
+      },
+    };
+    return map[lang]?[key] ?? map['ar']![key] ?? key;
+  }
+
+  String _formatIqd(int amount) {
+    final s = amount.toString();
+    final buf = StringBuffer();
+    for (int i = 0; i < s.length; i++) {
+      if (i > 0 && (s.length - i) % 3 == 0) buf.write(',');
+      buf.write(s[i]);
+    }
+    return buf.toString();
+  }
+
+  Future<void> _fetchDoctors() async {
+    setState(() => _loadingDoctors = true);
+    try {
+      final raw = await widget.apiService.searchDoctors(
+        lang: _langCode,
+        lat: _currentLat,
+        lng: _currentLng,
+        radiusKm: _radiusKm,
+        query: _doctorSearchCtrl.text.trim(),
+        prioritizePremium: _prioritizePremium,
+      );
+      final parsed = raw
+          .whereType>()
+          .map(DoctorEntry.fromJson)
+          .where((d) => d.name.isNotEmpty)
+          .toList();
+
+      if (!mounted) return;
+      setState(() {
+        if (parsed.isNotEmpty) _doctors = parsed;
+        _loadingDoctors = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingDoctors = false);
+    }
+  }
+
+  Future<void> _fetchMedicalRecords() async {
+    setState(() => _loadingRecords = true);
+    try {
+      final raw = await widget.apiService.getMedicalRecords(
+        lang: _langCode,
+        scope: 'all',
+      );
+      final parsed = raw.whereType>().toList();
+      if (!mounted) return;
+      setState(() {
+        if (parsed.isNotEmpty) _medicalRecords = parsed;
+        _loadingRecords = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingRecords = false);
+    }
+  }
+
+  List<DoctorEntry> get _filteredDoctors {
+    final q = _doctorSearchCtrl.text.trim().toLowerCase();
+    final list = _doctors.where((d) {
+      if (d.distanceKm > _radiusKm) return false;
+      if (q.isEmpty) return true;
+      return d.name.toLowerCase().contains(q) ||
+          d.specialty.toLowerCase().contains(q) ||
+          d.clinic.toLowerCase().contains(q) ||
+          d.area.toLowerCase().contains(q);
+    }).toList();
+
+    list.sort((a, b) {
+      if (_prioritizePremium && a.isPremium != b.isPremium) {
+        return a.isPremium ? -1 : 1;
+      }
+      return a.distanceKm.compareTo(b.distanceKm);
+    });
+    return list;
+  }
+
+  Future<void> _addPersonalRecord() async {
+    final title = _recordTitleCtrl.text.trim();
+    if (title.isEmpty) return;
+    final details = _recordDetailsCtrl.text.trim();
+
+    try {
+      await widget.apiService.createMedicalRecord(
+        lang: _langCode,
+        patientId: 1,
+        recordType: 'personal_note',
+        title: title,
+        details: details,
+      );
+    } catch (_) {}
+
+    if (!mounted) return;
+    setState(() {
+      _medicalRecords.insert(0, {
+        'id': DateTime.now().millisecondsSinceEpoch,
+        'title': title,
+        'details': details,
+        'record_type': 'personal_note',
+      });
+    });
+    _recordTitleCtrl.clear();
+    _recordDetailsCtrl.clear();
+  }
+
+  void _openAddReminderDialog() {
+    final nameCtrl = TextEditingController();
+    final timesCtrl = TextEditingController(text: '08:00, 20:00');
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.pureWhite,
+        title: Text(
+          _text('add_reminder'),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: InputDecoration(labelText: _text('med_name_hint')),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: timesCtrl,
+              decoration: InputDecoration(labelText: _text('med_time_hint')),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('إلغاء / Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final medName = nameCtrl.text.trim();
+              if (medName.isEmpty) return;
+              final times = timesCtrl.text
+                  .split(',')
+                  .map((t) => t.trim())
+                  .where((t) => t.isNotEmpty)
+                  .toList();
+              final finalTimes = times.isEmpty ? ['08:00'] : times;
+              final remId = DateTime.now().millisecondsSinceEpoch % 100000;
+
+              try {
+                await widget.apiService.createMedicationReminder(
+                  lang: _langCode,
+                  medicineName: medName,
+                  timesOfDay: finalTimes,
+                );
+              } catch (_) {}
+
+              await SehatiNotificationService.showImmediateReminder(
+                id: remId,
+                title: medName,
+                body: finalTimes.join(' - '),
+              );
+
+              if (!ctx.mounted) return;
+              setState(() {
+                _reminders.add({
+                  'id': remId,
+                  'medicine_name': medName,
+                  'dosage_note': finalTimes.join(' - '),
+                  'times': finalTimes,
+                  'enabled': true,
+                });
+              });
+              Navigator.of(ctx).pop();
+            },
+            child: Text(_text('save_btn')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmAndLogout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.pureWhite,
+        title: Text(
+          _text('logout_confirm_title'),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+        content: Text(
+          _text('logout_confirm_msg'),
+          style: const TextStyle(color: AppTheme.textMuted, fontSize: 14),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(_text('cancel_btn')),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFB91C1C),
+              foregroundColor: AppTheme.pureWhite,
+              minimumSize: const Size(0, 38),
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(_text('confirm_logout_btn')),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      await widget.onLogout?.call();
+    }
+  }
+
+  Widget _buildDoctorsTab() {
+    final items = _filteredDoctors;
+
+    return Column(
+      children: [
+        Container(
+          height: 140,
+          width: double.infinity,
+          margin: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppTheme.softGreenBg,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: AppTheme.accentGreen.withValues(alpha: 0.45)),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.campaign, color: AppTheme.primaryGreen, size: 26),
+              const SizedBox(height: 6),
+              Text(
+                _text('ad_doctors'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: AppTheme.primaryGreen,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: TextField(
+            controller: _doctorSearchCtrl,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _fetchDoctors(),
+            decoration: InputDecoration(
+              hintText: _text('search_doc'),
+              prefixIcon: const Icon(Icons.search, color: AppTheme.primaryGreen),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                '${_text('radius_label')}: ${_radiusKm.toStringAsFixed(0)} ${_text('km')}',
+                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+              ),
+              Expanded(
+                child: Slider(
+                  min: 2,
+                  max: 50,
+                  value: _radiusKm,
+                  activeColor: AppTheme.primaryGreen,
+                  onChanged: (v) => setState(() => _radiusKm = v),
+                  onChangeEnd: (_) => _fetchDoctors(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        SwitchListTile(
+          dense: true,
+          title: Text(_text('premium_first'), style: const TextStyle(fontSize: 13)),
+          value: _prioritizePremium,
+          activeTrackColor: AppTheme.accentGreen,
+          onChanged: (v) {
+            setState(() => _prioritizePremium = v);
+            _fetchDoctors();
+          },
+        ),
+        Expanded(
+          child: _loadingDoctors
+              ? const Center(
+                  child: CircularProgressIndicator(color: AppTheme.primaryGreen),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.all(16),
+                  itemCount: items.length,
+                  itemBuilder: (context, index) {
+                    final doc = items[index];
+                    return Card(
+                      color: AppTheme.pureWhite,
+                      margin: const EdgeInsets.only(bottom: 12),
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                CircleAvatar(
+                                  backgroundColor: AppTheme.softGreenBg,
+                                  child: const Icon(
+                                    Icons.medical_services,
+                                    color: AppTheme.primaryGreen,
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        doc.name,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 15,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${doc.specialty} • ${doc.area} (${doc.distanceKm.toStringAsFixed(1)} ${_text('km')})',
+                                        style: const TextStyle(
+                                          color: AppTheme.textMuted,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (doc.isPremium)
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.primaryGreen,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Text(
+                                      'PREMIUM',
+                                      style: TextStyle(
+                                        color: AppTheme.pureWhite,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            if (doc.bio.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                doc.bio,
+                                style: const TextStyle(
+                                  color: AppTheme.textMuted,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 10),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  '${_formatIqd(doc.feeIqd)} ${_text('iqd')}',
+                                  style: const TextStyle(
+                                    color: AppTheme.primaryGreen,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                    minimumSize: const Size(0, 36),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                    ),
+                                  ),
+                                  onPressed: () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute<void>(
+                                        builder: (_) => DoctorBookingScreen(
+                                          apiService: widget.apiService,
+                                          doctorId: doc.numericId > 0 ? doc.numericId : 1,
+                                          doctorName: doc.name,
+                                          specialtyName: doc.specialty,
+                                          clinicName: doc.clinic,
+                                          clinicArea: doc.area,
+                                          consultationFeeIqd: doc.feeIqd,
+                                          isDoctorPremium: doc.isPremium,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                  child: Text(_text('book_btn')),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRecordsAndRemindersTab() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            _text('records_title'),
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            color: AppTheme.pureWhite,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                children: [
+                  TextField(
+                    controller: _recordTitleCtrl,
+                    decoration: InputDecoration(
+                      labelText: _text('record_title_hint'),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _recordDetailsCtrl,
+                    decoration: InputDecoration(
+                      labelText: _text('record_details_hint'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
+                      onPressed: _addPersonalRecord,
+                      icon: const Icon(Icons.add, size: 18),
+                      label: Text(_text('add_record')),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          if (_loadingRecords)
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(12),
+                child: CircularProgressIndicator(color: AppTheme.primaryGreen),
+              ),
+            )
+          else
+            ..._medicalRecords.map(
+              (rec) => Card(
+                color: AppTheme.pureWhite,
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  leading: const Icon(
+                    Icons.description,
+                    color: AppTheme.primaryGreen,
+                  ),
+                  title: Text(
+                    rec['title']?.toString() ?? '',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                  ),
+                  subtitle: rec['details']?.toString().isNotEmpty == true
+                      ? Text(rec['details'].toString())
+                      : null,
+                ),
+              ),
+            ),
+          const SizedBox(height: 18),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                _text('reminders_title'),
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              TextButton.icon(
+                onPressed: _openAddReminderDialog,
+                icon: const Icon(Icons.alarm_add, color: AppTheme.primaryGreen),
+                label: Text(
+                  _text('add_reminder'),
+                  style: const TextStyle(
+                    color: AppTheme.primaryGreen,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ..._reminders.map(
+            (rem) => Card(
+              color: AppTheme.pureWhite,
+              margin: const EdgeInsets.only(bottom: 8),
+              child: SwitchListTile(
+                title: Text(
+                  rem['medicine_name']?.toString() ?? '',
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                subtitle: Text(rem['dosage_note']?.toString() ?? ''),
+                value: rem['enabled'] == true,
+                activeTrackColor: AppTheme.accentGreen,
+                onChanged: (v) async {
+                  setState(() => rem['enabled'] = v);
+                  final id = (rem['id'] as num?)?.toInt() ?? 10;
+                  if (!v) {
+                    await SehatiNotificationService.cancelReminder(id);
+                  }
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAccountAndAdminTab() {
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          color: AppTheme.pureWhite,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _text('lang_label'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                const SizedBox(height: 10),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'ar', label: Text('العربية')),
+                    ButtonSegment(value: 'ku', label: Text('کوردی')),
+                    ButtonSegment(value: 'en', label: Text('English')),
+                  ],
+                  selected: {_langCode},
+                  onSelectionChanged: (set) async {
+                    final chosen = set.first;
+                    widget.onChangeLocale?.call(Locale(chosen));
+                    try {
+                      await widget.apiService.updatePreferredLanguage(
+                        preferredLanguage: chosen,
+                      );
+                    } catch (_) {}
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Card(
+          color: AppTheme.pureWhite,
+          child: ListTile(
+            leading: const Icon(Icons.credit_card, color: AppTheme.primaryGreen),
+            title: Text(
+              _text('cards_premium_tile'),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => EncryptedCardsAndPremiumScreen(
+                    apiService: widget.apiService,
+                    targetEntityId: 1,
+                    subscriberType: AccountSubscriberType.doctor,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          color: AppTheme.pureWhite,
+          child: ListTile(
+            leading: const Icon(Icons.medical_information, color: AppTheme.primaryGreen),
+            title: Text(
+              _text('clinic_console_tile'),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => DoctorAndAssistantConsoleScreen(
+                    apiService: widget.apiService,
+                    doctorName: 'د. سارة الربيعي',
+                    specialtyName: 'طب الأطفال',
+                    onPrescriptionCreated: (rx) {
+                      setState(() {
+                        _medicalRecords.insert(0, {
+                          'id': DateTime.now().millisecondsSinceEpoch,
+                          'title': rx['title'] ?? 'روشتة طبية',
+                          'details': rx['medications'] ?? '',
+                          'record_type': 'prescription',
+                        });
+                      });
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          color: AppTheme.pureWhite,
+          child: ListTile(
+            leading: const Icon(Icons.admin_panel_settings, color: AppTheme.primaryGreen),
+            title: Text(
+              _text('owner_console_tile'),
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => OwnerAdminConsoleScreen(
+                    apiService: widget.apiService,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          color: AppTheme.pureWhite,
+          child: ListTile(
+            leading: const Icon(Icons.logout, color: Color(0xFFB91C1C)),
+            title: Text(
+              _text('logout_tile'),
+              style: const TextStyle(
+                color: Color(0xFFB91C1C),
+                fontWeight: FontWeight.bold,
+                fontSize: 14,
+              ),
+            ),
+            onTap: _confirmAndLogout,
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pages = [
+      _buildDoctorsTab(),
+      PharmaciesScreen(
+        apiService: widget.apiService,
+        userLat: _currentLat,
+        userLng: _currentLng,
+        maxRadiusKm: _radiusKm,
+        savedPrescriptions: _medicalRecords,
+      ),
+      _buildRecordsAndRemindersTab(),
+      _buildAccountAndAdminTab(),
+    ];
+
+    return Scaffold(
+      backgroundColor: AppTheme.surfaceWhite,
+      appBar: AppBar(
+        title: Text(_text('app_name')),
+        backgroundColor: AppTheme.pureWhite,
+      ),
+      body: pages[_navIndex],
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _navIndex,
+        backgroundColor: AppTheme.pureWhite,
+        indicatorColor: AppTheme.softGreenBg,
+        onDestinationSelected: (idx) => setState(() => _navIndex = idx),
+        destinations: [
+          NavigationDestination(
+            icon: const Icon(Icons.medical_services_outlined),
+            selectedIcon: const Icon(Icons.medical_services, color: AppTheme.primaryGreen),
+            label: _text('tab_doctors'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.local_pharmacy_outlined),
+            selectedIcon: const Icon(Icons.local_pharmacy, color: AppTheme.primaryGreen),
+            label: _text('tab_pharmacies'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.folder_shared_outlined),
+            selectedIcon: const Icon(Icons.folder_shared, color: AppTheme.primaryGreen),
+            label: _text('tab_records'),
+          ),
+          NavigationDestination(
+            icon: const Icon(Icons.person_outline),
+            selectedIcon: const Icon(Icons.person, color: AppTheme.primaryGreen),
+            label: _text('tab_account'),
+          ),
+        ],
+      ),
+    );
+  }
+}

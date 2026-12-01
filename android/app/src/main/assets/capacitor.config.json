@@ -1,0 +1,15 @@
+{
+	"appId": "iq.sehati.app",
+	"appName": "Sehati",
+	"webDir": "dist",
+	"server": {
+		"androidScheme": "https",
+		"cleartext": true,
+		"allowNavigation": [
+			"*"
+		]
+	},
+	"android": {
+		"allowMixedContent": true
+	}
+}

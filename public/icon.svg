@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="sehati-bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F766E" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#sehati-bg)" />
+  <rect x="216" y="112" width="80" height="288" rx="24" fill="#FFFFFF" />
+  <rect x="112" y="216" width="288" height="80" rx="24" fill="#FFFFFF" />
+  <path
+    d="M132 256H196L224 196L266 320L302 224L324 256H380"
+    stroke="#0F766E"
+    stroke-width="18"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

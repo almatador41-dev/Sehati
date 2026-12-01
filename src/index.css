@@ -1,0 +1,47 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans-ar: "Cairo", "Noto Sans Arabic", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+    --font-sans-en: "Plus Jakarta Sans", "Cairo", system-ui, -apple-system, sans-serif;
+    --font-mono-data: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --sehati-primary: #0F766E;
+    --sehati-accent: #14B8A6;
+    --sehati-soft-bg: #ECFDF5;
+    --sehati-pure-white: #FFFFFF;
+    --sehati-surface: #F8FAFC;
+    --sehati-text-dark: #0F172A;
+    --sehati-text-muted: #475569;
+  }
+
+  html[dir="rtl"] body {
+    font-family: var(--font-sans-ar);
+  }
+
+  html[dir="ltr"] body {
+    font-family: var(--font-sans-en);
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
+}
+
+.font-data {
+  font-family: var(--font-mono-data);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
