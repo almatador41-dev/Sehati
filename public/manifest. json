@@ -1,3 +1,19 @@
+    {
+      "src": "https://ais-pre-gvp44ztfhczqr5wkqprumc-1024082603446.europe-west2.run.app/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "https://ais-pre-gvp44ztfhczqr5wkqprumc-1024082603446.europe-west2.run.app/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "https://ais-pre-gvp44ztfhczqr5wkqprumc-1024082603446.europe-west2.run.app/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
 {
   "background_color": "#bfb3b3",
   "الوصف": "تطبيق سهاتي للمواعيد الطبية والصيدليات القريبة وسجلات الصحة الشخصية."،
