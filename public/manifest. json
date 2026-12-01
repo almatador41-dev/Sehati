@@ -1,0 +1,53 @@
+{
+  "background_color": "#bfb3b3",
+  "الوصف": "تطبيق سهاتي للمواعيد الطبية والصيدليات القريبة وسجلات الصحة الشخصية."،
+  "dir": "ltr",
+  "عرض": "مستقل"،
+  "الاسم": "صحتي Sehati",
+  "الاتجاه": "أي"،
+  "scope": "/",
+  "short_name": "صحتي Sehati",
+  "start_url": "/",
+  "theme_color": "#6b80ea",
+  "أيقونات": [
+    {
+      "src": "https://ais-pre-gvp44ztfhczqr5wkqprumc-1024082603446.europe-west2.run.app/icon.svg",
+      "النوع": "image/svg+xml",
+      "isSquare": خطأ،
+      "isPng": خطأ،
+      "isWebp": خطأ،
+      "isJpg": خطأ،
+      "العرض": 0،
+      "is512x512": خطأ،
+      "is256x256": خطأ،
+      "is192x192": خطأ
+    },
+    {
+      "src": "https://ais-pre-gvp44ztfhczqr5wkqprumc-1024082603446.europe-west2.run.app/apple-touch-icon.png",
+      "النوع": "image/png",
+      الأحجام: 180×180
+      "isSquare": صحيح،
+      "isPng": صحيح،
+      "isWebp": خطأ،
+      "isJpg": خطأ،
+      "العرض": 180،
+      "is512x512": خطأ،
+      "is256x256": خطأ،
+      "is192x192": خطأ
+    },
+    {
+      "src": "https://ais-pre-gvp44ztfhczqr5wkqprumc-1024082603446.europe-west2.run.app/favicon.ico",
+      "النوع": "image/x-icon",
+      الأحجام: 1024×1024
+      "isSquare": صحيح،
+      "isPng": خطأ،
+      "isWebp": خطأ،
+      "isJpg": خطأ،
+      "العرض": 1024،
+      "is512x512": خطأ،
+      "is256x256": خطأ،
+      "is192x192": خطأ
+    }
+  ],
+  "id": "com.sehati.app"
+}
