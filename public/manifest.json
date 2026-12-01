@@ -1,0 +1,12 @@
+{
+  "background_color": "#b99a9a",
+  "dir": "ltr",
+  "display": "standalone",
+  "name": "sahite.netlify",
+  "orientation": "any",
+  "scope": "/",
+  "short_name": "sahite.netlify",
+  "start_url": "/",
+  "theme_color": "#675fba",
+  "id": "com.sehati.app"
+}
